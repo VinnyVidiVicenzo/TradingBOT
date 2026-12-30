@@ -17,7 +17,7 @@ from . import market_signals
 
 HOUR = 3_600_000
 GRACE = 300_000
-VERSION = "opportunity-logistic-v1"
+VERSION = "opportunity-logistic-receipt-v2"
 FEATURES = ("bias", "trend", "volatility", "buy_flow", "volume", "spread",
             "depth_balance", "missing_market", "ether")
 TRAIN_SAMPLES = 100
@@ -35,7 +35,7 @@ def initialize(db, *, horizon=HOUR):
                "at INTEGER, due INTEGER, expires INTEGER, status TEXT, body TEXT NOT NULL, UNIQUE(symbol,bar_time))")
     db.execute("CREATE INDEX IF NOT EXISTS opportunity_pending ON opportunities(status,due)")
     db.execute("CREATE TABLE IF NOT EXISTS prediction_events (id INTEGER PRIMARY KEY, at INTEGER, kind TEXT, body TEXT)")
-    initial = {"version": VERSION, "horizon_ms": horizon, "candidate": [0.0] * len(FEATURES), "labels": 0, "positives": 0,
+    initial = {"version": VERSION, "origin": "fixed initial baseline", "horizon_ms": horizon, "candidate": [0.0] * len(FEATURES), "labels": 0, "positives": 0,
                "champion": {"id": "baseline-0", "weights": [0.0] * len(FEATURES)}, "fallback": None,
                "trial": None, "next_version": 1, "next_freeze": TRAIN_SAMPLES,
                "score": {"n": 0, "model": 0.0, "baseline": 0.0}, "regimes": {},
@@ -53,7 +53,7 @@ def _json(value):
 def _load(db):
     state = json.loads(db.execute("SELECT body FROM prediction_state WHERE id=1").fetchone()[0])
     if state["version"] != VERSION:
-        raise ValueError("Saved prediction model has a different feature version")
+        raise ValueError("Legacy or incompatible prediction history is read-only. Retain this database and use a separate v2 study.")
     vectors = [state["candidate"], state["champion"]["weights"]]
     vectors.extend(state[name]["weights"] for name in ("trial", "fallback") if state[name])
     for weights in vectors:
@@ -102,8 +102,8 @@ def advance(db, observations, at, decisions, *, fee, slippage, horizon=HOUR, con
     state = _load(db)
     if state.get("horizon_ms", HOUR) != horizon:
         raise ValueError("Saved model has a different target horizon")
-    current = {o.symbol: o for o in observations
-               if 0 <= at - o.received_at <= 60_000 and 0 < o.bid <= o.ask
+    current = {o.symbol: o for o in sorted(observations, key=lambda q: q.received_at)
+               if 0 <= at - o.received_at <= 60_000 and 0 < o.bid <= o.ask <= o.bid * dec("1.01")
                and o.fast > 0 and o.slow > 0 and 0 < at - o.bar_time <= HOUR + 60_000}
     # Expired targets never become late, backfilled training examples.
     db.execute("UPDATE opportunities SET status='expired' WHERE status='pending' AND expires<?", (at,))
@@ -115,6 +115,9 @@ def advance(db, observations, at, decisions, *, fee, slippage, horizon=HOUR, con
         if example["version"] != VERSION:
             raise ValueError("Pending example has a different feature version")
         quote = current[symbol]
+        if not example["due"] <= quote.received_at <= min(at, example["expires"]):
+            continue
+        example["lag_ms"] = quote.received_at - example["due"]
         net = (quote.bid * (1 - dec(example["slippage"])) * (1 - dec(example["fee"])) /
                (dec(example["ask"]) * (1 + dec(example["slippage"])) * (1 + dec(example["fee"])))) - 1
         outcome = int(net > 0)
@@ -128,10 +131,11 @@ def advance(db, observations, at, decisions, *, fee, slippage, horizon=HOUR, con
         state["labels"] += 1
         state["positives"] += outcome
         db.execute("UPDATE opportunities SET status='resolved', body=? WHERE id=?", (_json(example), row_id))
+    state["costs"] = {"fee": str(fee), "slippage": str(slippage), "context": context}
     _checkpoint(db, state, at)
     actions = {d["symbol"]: d for d in decisions}
-    for observation in observations:
-        if observation.symbol not in current or observation.bar_time >= at:
+    for observation in current.values():
+        if observation.bar_time >= at:
             continue
         if horizon > HOUR:
             previous = db.execute("SELECT max(at) FROM opportunities WHERE symbol=?", (observation.symbol,)).fetchone()[0]
@@ -175,6 +179,13 @@ def _score(db, state, example, label, net, at):
     trial = state["trial"]
     if trial and example["trial_id"] == trial["id"]:
         trial["n"] += 1
+        trial["data_sha256"] = hashlib.sha256(
+            (trial.get("data_sha256", "") + _json(example)).encode()).hexdigest()
+        bucket = str(min(9, int(example["trial_probability"] * 10)))
+        cell = trial.setdefault("calibration", {}).setdefault(bucket, [0, 0, 0.0])
+        cell[0] += 1
+        cell[1] += label
+        cell[2] += example["trial_probability"]
         trial["model"] += (example["trial_probability"] - label) ** 2
         trial["champion"] += model_loss
         trial["baseline"] += baseline_loss
@@ -190,17 +201,15 @@ def _score(db, state, example, label, net, at):
             state["bad_blocks"] = state["bad_blocks"] + 1 if losses[0] > losses[1] + 0.03 else 0
             state["drift"] = []
             if state["bad_blocks"] >= 2:
-                previous = state["champion"]["id"]
-                state["champion"] = state["fallback"] if state["fallback"] and losses[2] < losses[0] else {
-                    "id": "baseline-0", "weights": [0.0] * len(FEATURES)}
-                state.update(fallback=None, trial=None, drift=[], bad_blocks=0,
-                             candidate=list(state["champion"]["weights"]),
-                             next_freeze=state["labels"] + 1 + TRAIN_SAMPLES, rollbacks=state["rollbacks"] + 1)
-                state["message"] = "Prediction model rolled back after two weak scoring blocks; trading rules are unchanged."
-                _event(db, at, "ROLLBACK", {"previous": previous, "selected": state["champion"]["id"], "losses": losses})
+                state.update(drift_alert={"at": at, "losses": losses}, trial=None,
+                             pending_review=None, next_freeze=state["labels"] + TRAIN_SAMPLES)
+                state["message"] = "Drift detected. Reference unchanged pending human review."
+                _event(db, at, "DRIFT", state["drift_alert"])
 
 
 def _checkpoint(db, state, at):
+    if state.get("pending_review") or state.get("drift_alert"):
+        return
     trial = state["trial"]
     if trial is not None and trial["n"] >= VALIDATION_SAMPLES and at - trial["started_at"] >= VALIDATION_TIME:
         n = trial["n"]
@@ -209,11 +218,14 @@ def _checkpoint(db, state, at):
                   and trial["signals"] >= 10 and trial["net"] > 0)
         _event(db, at, "VALIDATION", {**trial, "passed": passed})
         if passed:
-            state["fallback"] = state["champion"]
-            state["champion"] = {"id": trial["id"], "weights": list(trial["weights"])}
-            state.update(drift=[], bad_blocks=0, promotions=state["promotions"] + 1)
+            from .review import proposal
+            state["pending_review"] = proposal(
+                state["champion"], {"id": trial["id"], "weights": list(trial["weights"])},
+                at, {"forward": trial, "horizon": state["horizon_ms"], "costs": state.get("costs"),
+                     "brier": trial["model"] / n, "calibration": trial.get("calibration"),
+                     "data_sha256": trial.get("data_sha256")})
         state.update(trial=None, next_freeze=state["labels"] + TRAIN_SAMPLES,
-                     message="Forecast validation passed; advisory model updated." if passed else
+                     message="Forecast candidate awaits human review." if passed else
                      "Forecast validation did not establish improvement; retained the advisory model.")
     if state["trial"] is None and state["labels"] >= state["next_freeze"]:
         model_id = f"model-{state['next_version']}"

@@ -378,7 +378,7 @@ class PartialFillTests(unittest.TestCase):
         self.assertEqual(order.status, OrderStatus.PARTIALLY_FILLED)
         self.assertLess(order.filled_quote_quantity, dec("100"))
 
-    def test_volume_cap_falls_back_to_a_full_fill_without_volume_data(self) -> None:
+    def test_volume_cap_withholds_without_volume_data(self) -> None:
         simulator, _ = make_simulator(
             fill_model=VolumeCapFillModel(max_participation=dec("0.00001"))
         )
@@ -386,7 +386,8 @@ class PartialFillTests(unittest.TestCase):
             buy(quote="100"), decision_time=0, submit_time=0,
             market=StubMarket(quote_volume=None),
         )
-        self.assertEqual(order.status, OrderStatus.FILLED)
+        self.assertEqual(order.status, OrderStatus.REJECTED)
+        self.assertFalse(order.fills)
 
 
 class IntentValidationTests(unittest.TestCase):

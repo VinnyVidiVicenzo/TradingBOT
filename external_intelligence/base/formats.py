@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from crypto_research.http_policy import bounded_json_loads
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -45,7 +46,7 @@ def _parse_jsonl(text: str) -> list[tuple[int, Any]]:
         if not stripped:
             continue
         try:
-            out.append((index, json.loads(stripped)))
+            out.append((index, bounded_json_loads(stripped)))
         except (json.JSONDecodeError, RecursionError, ValueError):
             out.append((index, UnparseableRecord(stripped[:200])))
         index += 1
@@ -54,7 +55,7 @@ def _parse_jsonl(text: str) -> list[tuple[int, Any]]:
 
 def _parse_json(text: str, envelope_keys: Sequence[str]) -> list[tuple[int, Any]]:
     try:
-        data = json.loads(text)
+        data = bounded_json_loads(text)
     except (json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise ProviderSchemaError("invalid or excessively complex JSON document") from exc
     if isinstance(data, list):

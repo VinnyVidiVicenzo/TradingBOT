@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
+import re
 from typing import Any, Mapping, Sequence
 
 from crypto_research.decimals import ZERO, dec
@@ -51,7 +52,7 @@ class Balance:
 class AccountSnapshot:
     """One read of the account, as of one moment."""
 
-    commission: CommissionRates
+    commission: CommissionRates | None
     balances: tuple[Balance, ...]
     can_trade: bool
     can_withdraw: bool
@@ -78,6 +79,22 @@ class SymbolTradeFee:
     taker: Decimal
 
 
+def _code(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]{1,40}", value):
+        raise ValueError("Invalid asset or symbol")
+    return value.upper()
+
+
+def _amount(value, *, rate=False):
+    try:
+        number = dec(value)
+    except ValueError:
+        raise ValueError("Missing or invalid account number") from None
+    if number < ZERO or (rate and number > dec("0.1")):
+        raise ValueError("Account number outside supported range")
+    return number
+
+
 class BinanceUSAccountClient:
     """Read-only view of one Binance.US account."""
 
@@ -91,20 +108,25 @@ class BinanceUSAccountClient:
             raise TypeError("unexpected /api/v3/account payload shape")
 
         rates = payload.get("commissionRates") or {}
-        commission = CommissionRates(
-            maker=dec(rates.get("maker", "0")),
-            taker=dec(rates.get("taker", "0")),
-            buyer=dec(rates.get("buyer", "0")),
-            seller=dec(rates.get("seller", "0")),
-        )
+        try:
+            commission = CommissionRates(
+                maker=_amount(rates.get("maker"), rate=True),
+                taker=_amount(rates.get("taker"), rate=True),
+                buyer=_amount(rates.get("buyer", "0"), rate=True),
+                seller=_amount(rates.get("seller", "0"), rate=True),
+            )
+        except (ValueError, AttributeError):
+            commission = None  # Balances remain independently usable.
         balances = tuple(
             Balance(
-                asset=str(entry["asset"]).upper(),
-                free=dec(entry.get("free", "0")),
-                locked=dec(entry.get("locked", "0")),
+                asset=_code(entry["asset"]),
+                free=_amount(entry.get("free")),
+                locked=_amount(entry.get("locked")),
             )
             for entry in payload.get("balances", ())
         )
+        if len({b.asset for b in balances}) != len(balances):
+            raise ValueError("Duplicate account balance")
         return AccountSnapshot(
             commission=commission,
             balances=tuple(sorted(balances, key=lambda b: b.asset)),
@@ -130,12 +152,15 @@ class BinanceUSAccountClient:
         fees: list[SymbolTradeFee] = []
         for row in rows:
             if not isinstance(row, Mapping) or "symbol" not in row:
-                continue
+                raise ValueError("Missing fee symbol")
+            code = _code(row["symbol"])
+            if any(f.symbol == code for f in fees):
+                raise ValueError("Duplicate fee symbol")
             fees.append(
                 SymbolTradeFee(
-                    symbol=str(row["symbol"]),
-                    maker=dec(row.get("makerCommission", row.get("maker", "0"))),
-                    taker=dec(row.get("takerCommission", row.get("taker", "0"))),
+                    symbol=code,
+                    maker=_amount(row.get("makerCommission", row.get("maker")), rate=True),
+                    taker=_amount(row.get("takerCommission", row.get("taker")), rate=True),
                 )
             )
         return sorted(fees, key=lambda f: f.symbol)

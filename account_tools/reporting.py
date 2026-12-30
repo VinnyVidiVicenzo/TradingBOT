@@ -29,6 +29,8 @@ def render_fee_block(
 ) -> str:
     """A ``[costs.fees]`` block carrying real rates and their provenance."""
     commission = snapshot.commission
+    if commission is None:
+        raise ValueError("Account commission rates unavailable")
     note = (
         f"Read from the Binance.US account via /api/v3/account on {observed_iso}. "
         "This is the rate in force at that moment, NOT necessarily the rate that "
@@ -85,7 +87,7 @@ def render_holdings_block(
     one, and inferring it would fabricate a number.
     """
     non_zero = snapshot.non_zero_balances()
-    cash = {b.asset: b.total for b in non_zero if b.asset in cash_assets}
+    cash = {b.asset: b.free for b in non_zero if b.asset in cash_assets}
     positions = [b for b in non_zero if b.asset not in cash_assets]
 
     lines: list[str] = [
@@ -96,6 +98,10 @@ def render_holdings_block(
         'valuation_asset = "USD"',
     ]
 
+    locked = ", ".join(f'{b.asset} = "{format_decimal(b.locked)}"'
+                       for b in non_zero if b.asset in cash_assets and b.locked)
+    lines.append(f"locked_cash = {{ {locked} }}")
+    lines.append("spending_budget = {}  # Explicit per-asset allowance for this simulation only")
     if cash:
         entries = ", ".join(
             f'{asset} = "{format_decimal(amount)}"' for asset, amount in sorted(cash.items())

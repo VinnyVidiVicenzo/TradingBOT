@@ -94,7 +94,7 @@ commission_asset_policy = "RECEIVED_ASSET"
 [costs.spread]
 default_bps = "5"
 prefer_observed = true
-note = "ASSUMPTION -- 5bps round-trip spread on liquid USD pairs, not measured."
+note = "ASSUMPTION -- 5bps full bid/ask spread (2.5bps per side) on liquid USD pairs, not measured."
 
 [costs.slippage]
 model = "fixed"

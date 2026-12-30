@@ -44,7 +44,8 @@ class HistoryTests(unittest.TestCase):
         first = self.fetch()
         second = self.fetch()
         self.assertTrue(first["complete"])
-        self.assertEqual(first, second)
+        self.assertNotEqual(first["snapshot"], second["snapshot"])
+        self.assertEqual({**first, "snapshot": second["snapshot"]}, second)
         self.assertEqual(len(historical.load_rows(self.directory)), 720 * 5)
         self.assertEqual(wallet.read_bytes(), b"unchanged practice history")
 

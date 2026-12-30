@@ -153,7 +153,10 @@ class PredictionTests(unittest.TestCase):
                 state["trial"].update(n=n, model=model_loss, champion=25, baseline=24, signals=signals, net=net)
                 selected = state["trial"]["id"]
                 prediction._checkpoint(self.db, state, START + elapsed * 24 * prediction.HOUR)
-                self.assertEqual(state["champion"]["id"] == selected, passed)
+                self.assertEqual(state["champion"]["id"], "baseline-0")
+                self.assertEqual(bool(state.get("pending_review")), passed)
+                if passed:
+                    self.assertEqual(state["pending_review"]["candidate"]["id"], selected)
 
     def test_old_training_predictions_cannot_enter_later_challenger_validation(self):
         self.step(START)
@@ -163,7 +166,7 @@ class PredictionTests(unittest.TestCase):
         self.assertEqual(after["trial"]["n"], 0)
         self.assertEqual(after["labels"], prediction.TRAIN_SAMPLES + 1)
 
-    def test_two_bad_champion_blocks_roll_back_and_cancel_stale_trial(self):
+    def test_two_bad_champion_blocks_request_review_and_cancel_stale_trial(self):
         state = self.trial()
         state["champion"] = {"id": "previously-promoted", "weights": [2.0] + [0.0] * 8}
         state["fallback"] = {"id": "baseline-0", "weights": [0.0] * 9}
@@ -174,10 +177,11 @@ class PredictionTests(unittest.TestCase):
         self.assertEqual(state["champion"]["id"], "previously-promoted")
         for i in range(prediction.DRIFT_BLOCK):
             prediction._score(self.db, state, sample, 0, -0.01, START + 100 + i)
-        self.assertEqual(state["champion"]["id"], "baseline-0")
-        self.assertEqual(state["rollbacks"], 1)
+        self.assertEqual(state["champion"]["id"], "previously-promoted")
+        self.assertIn("drift_alert", state)
+        self.assertEqual(state["rollbacks"], 0)
         self.assertIsNone(state["trial"])
-        self.assertEqual(self.db.execute("SELECT count(*) FROM prediction_events WHERE kind='ROLLBACK'").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM prediction_events WHERE kind='DRIFT'").fetchone()[0], 1)
 
 
 class PredictionIntegrationTests(unittest.TestCase):

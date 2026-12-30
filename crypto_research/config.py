@@ -164,6 +164,9 @@ def parse_config(payload: Mapping[str, Any], *, source_path: str = "") -> Experi
         end_time=data.end_time,
         valuation_asset=str(portfolio.get("valuation_asset", "USD")).upper(),
         initial_cash=initial_cash,
+        locked_cash={k.upper(): dec(v) for k, v in portfolio.get("locked_cash", {}).items()},
+        spending_budget=({k.upper(): dec(v) for k, v in portfolio.get("spending_budget", {}).items()}
+                         if "spending_budget" in portfolio or "locked_cash" in portfolio else None),
         starting_holdings=holdings,
         external_contributions=contributions,
         costs=costs,
@@ -227,6 +230,11 @@ def _parse_data(section: Mapping[str, Any]) -> DataConfig:
 
 def _parse_costs(section: Mapping[str, Any]) -> CostModels:
     fees_section = section.get("fees", {}) or {}
+    for row in (fees_section, *(fees_section.get("per_symbol", {}) or {}).values()):
+        if str(row.get("source", "")).upper().startswith("MEASURED"):
+            for field in ("maker_rate", "taker_rate"):
+                if field not in row or not 0 <= dec(row[field]) <= dec("0.1"):
+                    raise ConfigError("Measured fees require both explicit fractional rates")
     schedule = FeeSchedule(
         maker_rate=dec(fees_section.get("maker_rate", "0.0040")),
         taker_rate=dec(fees_section.get("taker_rate", "0.0060")),
@@ -262,7 +270,7 @@ def _parse_costs(section: Mapping[str, Any]) -> CostModels:
         prefer_observed=bool(spread_section.get("prefer_observed", True)),
         note=str(
             spread_section.get(
-                "note", "ASSUMPTION: flat half-spread, not measured from order-book history."
+                "note", "ASSUMPTION: flat full bid/ask spread, not measured from order-book history."
             )
         ),
     )

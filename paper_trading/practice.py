@@ -71,7 +71,7 @@ def observe(client, symbol: str, at: int, *, clock=None) -> Observation:
     if (quote.symbol != symbol or not 0 < bid <= ask
             or (ask - bid) / bid > Decimal("0.01")
             or bid_size <= 0 or ask_size <= 0
-            or abs(sample_clock() - quote.source_received_at) > MINUTE):
+            or not 0 <= sample_clock() - quote.source_received_at <= MINUTE):
         raise ValueError(f"{symbol}: price quote is stale, wide or unavailable")
     return Observation(symbol, closed[-1].close_time,
                        sum((dec(b.close) for b in closed[-20:]), Decimal(0)) / 20,
@@ -158,7 +158,7 @@ class PracticeAgent:
             observations = [observe(public, symbol, clock(), clock=clock) for symbol in SYMBOLS]
             at = clock()
             # A slow fetch must not turn an older quote into an actionable price.
-            if any(at - o.bar_time > HOUR + MINUTE or abs(at - o.received_at) > MINUTE
+            if any(at - o.bar_time > HOUR + MINUTE or not 0 <= at - o.received_at <= MINUTE
                    for o in observations):
                 raise ValueError("Prices became stale while checking")
             collecting = False

@@ -39,6 +39,9 @@ class RehearsalPlan:
     rehearsal: ExperimentConfig
     benchmark: ExperimentConfig
 
+    def __post_init__(self):
+        _require_shared_data(self.rehearsal, self.benchmark)
+
     @property
     def db_path(self) -> str:
         return self.rehearsal.data.db_path
@@ -112,7 +115,12 @@ def _require_shared_data(rehearsal: ExperimentConfig, benchmark: ExperimentConfi
         mismatches.append(f"symbols: {sorted(a.symbols)} vs {sorted(b.symbols)}")
     if a.start_time != b.start_time:
         mismatches.append(f"start: {a.start_time} vs {b.start_time}")
-    for name in ("initial_cash", "starting_holdings", "external_contributions", "valuation_asset", "assumed_rates"):
+    if (rehearsal.backtest.start_time != benchmark.backtest.start_time
+            or rehearsal.backtest.start_time != a.start_time):
+        mismatches.append("backtest start differs")
+    if rehearsal.fill_model.describe() != benchmark.fill_model.describe():
+        mismatches.append("fill_model differs")
+    for name in ("decision_times", "history_limit", "seed", "locked_cash", "spending_budget", "initial_cash", "starting_holdings", "external_contributions", "valuation_asset", "assumed_rates"):
         if getattr(rehearsal.backtest, name) != getattr(benchmark.backtest, name):
             mismatches.append(f"portfolio.{name} differs")
     for name in ("costs", "execution"):

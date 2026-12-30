@@ -21,7 +21,7 @@ HOUR = 3_600_000
 
 
 def initial_learning() -> dict:
-    return {"version": 1, "active_rule": "standard", "phase": "discovery",
+    return {"version": 1, "active_rule": "standard", "origin": "fixed initial rule", "phase": "discovery",
             "hours": 0, "last_hour": 0, "started_at": None, "challenger": None,
             "portfolios": {}, "promotions": 0, "rounds": 0,
             "actual_exits": 0, "actual_wins": 0, "actual_pnl": "0",
@@ -41,9 +41,12 @@ def actual_outcome(learner: dict, action: str, details: dict) -> None:
 
 
 def advance(learner: dict, observations, at: int, *, make_wallet, simulate, record) -> None:
-    """Consume only the current observation. A promotion affects the next check."""
+    """Consume only the current observation. Qualification cannot change the reference."""
     if learner["version"] != 1 or learner["active_rule"] not in CANDIDATES:
         raise ValueError("Unsupported saved learning rules")
+    learner.setdefault("origin", "legacy selection, approval unknown")
+    if learner.get("pending_review"):
+        return
     if not learner["portfolios"]:
         _new_portfolios(learner, make_wallet)
         learner["started_at"] = at
@@ -90,7 +93,7 @@ def advance(learner: dict, observations, at: int, *, make_wallet, simulate, reco
                     "candidate_exits": portfolios[challenger]["exits"], "reference_exits": current["exits"],
                     "candidate_drawdown": portfolios[challenger]["drawdown"],
                     "reference_drawdown": current["drawdown"], "observed_hours": learner["hours"]}
-        learner.update(phase="validation", challenger=challenger, hours=0, started_at=at)
+        learner.update(discovery=evidence, phase="validation", challenger=challenger, hours=0, started_at=at)
         _new_portfolios(learner, make_wallet)
         learner["message"] = "Testing a frozen challenger on new observations; active rule stays unchanged."
         record("LEARN", learner["message"], challenger=challenger, active_rule=incumbent, **evidence)
@@ -110,14 +113,15 @@ def advance(learner: dict, observations, at: int, *, make_wallet, simulate, reco
            reference_exits=current["exits"], candidate_drawdown=candidate["drawdown"],
            reference_drawdown=current["drawdown"], observed_hours=learner["hours"])
     if passed:
-        learner["active_rule"] = challenger
-        learner["promotions"] += 1
-        record("ADAPT", f"Changed entry rule from {LABELS[incumbent]} to {LABELS[challenger]} after a separate validation period.",
-               previous=incumbent, selected=challenger, candidate_equity=candidate["wallet"]["equity"],
-               reference_equity=current["wallet"]["equity"], candidate_exits=candidate["exits"],
-               reference_exits=current["exits"], candidate_drawdown=candidate["drawdown"],
-               reference_drawdown=current["drawdown"], observed_hours=learner["hours"])
-        message = "Validation passed. New entry rule applies to future checks; holdings and limits stay unchanged."
+        from .review import proposal
+        from .practice import FEE, SLIPPAGE, POSITION_LIMIT, BUDGET
+        learner["pending_review"] = proposal(
+            incumbent, challenger, at,
+            {"forward": {"candidate": candidate, "reference": current, "hours": learner["hours"]},
+             "discovery": learner.get("discovery"), "costs": [str(FEE), str(SLIPPAGE)],
+             "limits": [str(POSITION_LIMIT), str(BUDGET)], "thresholds": CANDIDATES})
+        record("REVIEW", "Validation passed. Awaiting human review.", candidate=challenger)
+        message = "Qualified rule awaits human review. Reference unchanged."
     else:
         message = "Validation did not confirm an improvement. Kept the existing rule."
     _restart(learner, at, make_wallet, message, record)

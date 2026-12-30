@@ -68,10 +68,21 @@ def measure_buy_cost(
     """How far above the mid price a BUY of ``notional`` would walk the book, right now."""
     if notional <= 0:
         raise ValueError("notional must be positive")
-    book = client.depth(symbol, limit=DEPTH_LIMIT)
+    if hasattr(client, "depth_observation"):
+        book, received_at = client.depth_observation(symbol, limit=DEPTH_LIMIT)
+        if not 0 <= received_at - at <= 60_000:
+            return DepthCostMeasurement(symbol, at, ZERO, notional, None, None, depth_available=False)
+        at = received_at
+    else:
+        book = client.depth(symbol, limit=DEPTH_LIMIT)
     asks = [(dec(price), dec(qty)) for price, qty in book.get("asks", ())]
     bids = [(dec(price), dec(qty)) for price, qty in book.get("bids", ())]
-    if not asks or not bids:
+    received = book.get("source_received_at")
+    if (not asks or not bids or (received is not None and not 0 <= at - received <= 60_000)
+            or any(p <= ZERO or q <= ZERO for p, q in asks + bids)
+            or asks[0][0] < bids[0][0]
+            or any(a[0] >= b[0] for a, b in zip(asks, asks[1:]))
+            or any(a[0] <= b[0] for a, b in zip(bids, bids[1:]))):
         return DepthCostMeasurement(symbol, at, ZERO, notional, None, None, depth_available=False)
     mid = (asks[0][0] + bids[0][0]) / 2
     average = _walk(asks, notional)

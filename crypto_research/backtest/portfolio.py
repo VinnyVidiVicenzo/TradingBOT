@@ -205,6 +205,7 @@ class Portfolio:
     ) -> None:
         self.valuation_asset = valuation_asset
         self.cash = CashLedger()
+        self.reserves: dict[str, Decimal] = {}
         self.positions: dict[str, Position] = {}
         self._opening_cost_basis: dict[str, tuple[Decimal, str]] = {}
 
@@ -262,6 +263,9 @@ class Portfolio:
             if position.quantity == 0:
                 continue
             total += mul(position.quantity, rates.rate(asset, self.valuation_asset))
+        for asset, amount in self.reserves.items():
+            if amount:
+                total += mul(amount, rates.rate(asset, self.valuation_asset))
         for asset, amount in self.cash.totals_by_asset().items():
             if amount == 0:
                 continue
@@ -270,6 +274,9 @@ class Portfolio:
 
     def cash_value(self, rates: "RateView") -> Decimal:
         total = ZERO
+        for asset, amount in self.reserves.items():
+            if amount:
+                total += mul(amount, rates.rate(asset, self.valuation_asset))
         for asset, amount in self.cash.totals_by_asset().items():
             if amount == 0:
                 continue
@@ -284,6 +291,7 @@ class Portfolio:
                 for asset, pos in sorted(self.positions.items())
                 if pos.quantity != 0
             },
+            "nonspendable_cash": {k: format_decimal(v) for k, v in self.reserves.items()},
             "cash_by_asset": {
                 asset: format_decimal(amount)
                 for asset, amount in self.cash.totals_by_asset().items()

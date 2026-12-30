@@ -140,8 +140,7 @@ class FixedFractionFillModel:
 class VolumeCapFillModel:
     """Cap the fill at a share of the bar quote volume.
 
-    Bars with no volume data fall back to a full fill; the alternative would
-    be to invent a liquidity constraint from missing data.
+    Missing and zero volume both withhold fills.
     """
 
     max_participation: Decimal = dec("0.01")
@@ -150,8 +149,10 @@ class VolumeCapFillModel:
     def plan(self, request: FillRequest) -> Sequence[FillSlice]:
         volume = request.bar_quote_volume
         notional = mul(request.base_quantity, request.effective_price)
+        if not ZERO < self.max_participation <= 1:
+            raise ConfigError("Participation must be in (0, 1]")
         if not volume or volume <= 0 or notional <= 0:
-            return (FillSlice(fraction=Decimal(1), is_maker=self.is_maker),)
+            return ()
         cap = mul(volume, self.max_participation)
         if notional <= cap:
             return (FillSlice(fraction=Decimal(1), is_maker=self.is_maker),)
@@ -202,6 +203,8 @@ class ExecutionSimulator:
     config: ExecutionConfig = field(default_factory=ExecutionConfig)
     order_ids: ClientOrderIdRegistry = field(default_factory=ClientOrderIdRegistry)
 
+    _volume_used: dict[tuple[str, int], Decimal] = field(default_factory=dict, init=False)
+
     def execute(
         self,
         intent: OrderIntent,
@@ -225,7 +228,7 @@ class ExecutionSimulator:
             return _reject(order, RejectionReason.SELL_NOT_PERMITTED,
                            "V1 does not sell; enable allow_sell deliberately to model exits")
 
-        rules = self.rule_book.maybe(intent.symbol)
+        rules = self.rule_book.as_of(submit_time).maybe(intent.symbol)
         if rules is None:
             return _reject(order, RejectionReason.UNKNOWN_SYMBOL,
                            f"{intent.symbol} has no exchangeInfo snapshot in this run")
@@ -237,7 +240,7 @@ class ExecutionSimulator:
         order.reference_price = reference_price
 
         age = submit_time - observed_at
-        if age > self.config.max_reference_age_ms:
+        if age < 0 or age > self.config.max_reference_age_ms:
             return _reject(
                 order,
                 RejectionReason.STALE_QUOTE,
@@ -245,10 +248,10 @@ class ExecutionSimulator:
                 f"{self.config.max_reference_age_ms}ms",
             )
 
-        half_spread = self.costs.spread.half_spread_fraction(
-            intent.symbol,
-            observed=market.observed_half_spread_fraction(intent.symbol, submit_time),
-        )
+        observed = market.observed_half_spread_fraction(intent.symbol, submit_time)
+        half_spread = self.costs.spread.half_spread_fraction(intent.symbol, observed=observed)
+        if observed is None and getattr(self.costs.spread, "prefer_observed", False):
+            order.note = "No fresh spread. Using the configured full-spread scenario."
         bar_volume = market.bar_quote_volume(intent.symbol, submit_time)
         provisional_notional = intent.quote_quantity or mul(
             intent.base_quantity or ZERO, reference_price
@@ -329,6 +332,14 @@ class ExecutionSimulator:
                     f"{format_decimal(self.portfolio.quantity(rules.base_asset))}",
                 )
 
+        volume_key = None
+        if isinstance(self.fill_model, VolumeCapFillModel) and bar_volume:
+            bar = market.last_bar(intent.symbol) if hasattr(market, "last_bar") else None
+            volume_key = (intent.symbol, bar.observable_at if bar else submit_time)
+            participation = self.fill_model.max_participation
+            if not ZERO < participation <= 1:
+                raise ConfigError("Participation must be in (0, 1]")
+            bar_volume -= div(self._volume_used.get(volume_key, ZERO), participation)
         slices = self.fill_model.plan(
             FillRequest(
                 symbol=intent.symbol,
@@ -352,6 +363,10 @@ class ExecutionSimulator:
             fee_policy=fee_policy,
             submit_time=submit_time,
         )
+        if isinstance(self.fill_model, VolumeCapFillModel) and not bar_volume:
+            order.note = "Unknown or stale volume" if bar_volume is None else "No remaining measured volume"
+        if volume_key is not None:
+            self._volume_used[volume_key] = self._volume_used.get(volume_key, ZERO) + order.filled_quote_quantity
         return order
 
     # -- internals ---------------------------------------------------------

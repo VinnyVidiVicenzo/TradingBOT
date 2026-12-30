@@ -24,7 +24,7 @@ from crypto_research.timeutil import now_ms
 from . import research_costs
 
 HOUR = 3_600_000
-VERSION = "historical-candle-logistic-v1"
+VERSION = "historical-candle-logistic-v2"
 FEATURES = ("bias", "trend_20_50", "volatility_20", "volume_20", "return_1", "return_4",
             "return_24", "hour_range", *SYMBOLS)
 LIMITATIONS = ("Candle-only hypothetical opportunities, not portfolio returns or actual fills. "
@@ -66,15 +66,19 @@ def download(directory, *, days=365, client=None, at=None):
     end = at // HOUR * HOUR
     start = end - days * 24 * HOUR
     client = client or BinanceUSPublicClient()
-    result = {"version": 1, "source": "Binance.US public 1h candles", "observed_at": at,
+    snapshot = uuid.uuid4().hex
+    folder = directory / "snapshots" / snapshot
+    folder.mkdir(parents=True)
+    result = {"version": 2, "snapshot": snapshot, "source": "Binance.US public 1h candles", "observed_at": at,
               "start": start, "end": end, "days": days, "coins": {}, "complete": False}
-    with locked(directory / "download"), closing(sqlite3.connect(directory / "history.sqlite")) as db:
+    with locked(directory / "download"), closing(sqlite3.connect(folder / "history.sqlite")) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS history (symbol TEXT,at INTEGER,body TEXT,PRIMARY KEY(symbol,at))")
         try:
             for symbol in SYMBOLS:
                 count, previous, gaps, batch = 0, None, 0, []
                 rejected = []
+                seen = {}
                 for bar in client.iter_klines(symbol, "1h", start_time=start, end_time=end - 1):
                     try:
                         row = normalize(bar, symbol, start, end)
@@ -85,36 +89,63 @@ def download(directory, *, days=365, client=None, at=None):
                         continue
                     if previous is not None:
                         if row["at"] <= previous:
-                            raise ValueError(f"{symbol}: duplicate or unordered history")
+                            kind = "unordered"
+                            if row["at"] in seen:
+                                kind = "duplicate" if seen[row["at"]] == row else "conflicting"
+                            result["invalid"] = {"symbol": symbol, "at": row["at"], "reason": kind}
+                            raise ValueError(f"{symbol}: {kind} history")
                         gaps += (row["at"] - previous) // HOUR - 1
+                    seen[row["at"]] = row
                     previous = row["at"]
                     batch.append((symbol, row["at"], _json(row)))
                     count += 1
                     if len(batch) == 1000:
                         with db:
-                            db.executemany("INSERT OR REPLACE INTO history VALUES (?,?,?)", batch)
+                            db.executemany("INSERT INTO history VALUES (?,?,?)", batch)
                         batch = []
                 with db:
-                    db.executemany("INSERT OR REPLACE INTO history VALUES (?,?,?)", batch)
+                    db.executemany("INSERT INTO history VALUES (?,?,?)", batch)
                 result["coins"][symbol] = {"bars_received": count, "internal_missing_hours": gaps,
                                            "missing_expected_hours": days * 24 - count,
                                            "rejected_bars": len(rejected), "invalid_open_times": rejected}
-                _atomic(directory / "download.json", result)
+                _atomic(folder / "manifest.json", result)
                 if not count:
                     raise ValueError(f"{symbol}: no completed history was returned")
+            result["content_sha256"] = _digest(db)
             result["complete"] = True
         except Exception as exc:
-            result["error"] = str(exc)[:200]
+            result["error"] = type(exc).__name__
             raise
         finally:
-            _atomic(directory / "download.json", result)
+            _atomic(folder / "manifest.json", result)
+            if result["complete"] or not (directory / "download.json").exists():
+                _atomic(directory / "download.json", result)
     return result
 
 
-def load_rows(directory):
-    path = Path(directory) / "history.sqlite"
+def _digest(db):
+    digest = hashlib.sha256()
+    for body, in db.execute("SELECT body FROM history ORDER BY symbol,at"):
+        digest.update(body.encode() + b"\n")
+    return digest.hexdigest()
+
+
+def load_rows(directory, manifest=None):
+    directory = Path(directory)
+    if manifest is None:
+        manifest = json.loads((directory / "download.json").read_text(encoding="utf-8"))
+    if not manifest.get("complete") or manifest.get("version") != 2:
+        raise ValueError("Incomplete or legacy history. Keep the old cache and download a new snapshot.")
+    snapshot = uuid.UUID(manifest["snapshot"]).hex
+    folder = directory / "snapshots" / snapshot
+    if json.loads((folder / "manifest.json").read_text(encoding="utf-8")) != manifest:
+        raise ValueError("Historical snapshot manifest mismatch")
+    path = folder / "history.sqlite"
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
+        db.execute("BEGIN")
+        if _digest(db) != manifest["content_sha256"]:
+            raise ValueError("Historical snapshot hash mismatch")
         return [json.loads(body) for (body,) in db.execute("SELECT body FROM history ORDER BY symbol,at")]
     finally:
         db.close()
@@ -146,7 +177,7 @@ def net_return(entry, exit_price, fee, slip, spread):
 
 
 def examples(rows, horizon, profile, *, spread=0.001):
-    if horizon not in (1, 4, 24) or not 0 <= spread <= 0.1:
+    if type(horizon) is not int or horizon not in (1, 4, 24) or not 0 <= spread <= 0.1:
         raise ValueError("Invalid historical scenario")
     fee, slip = float(research_costs.fee(profile)), float(profile["slippage"])
     result, coverage = [], {}
@@ -224,6 +255,8 @@ def score(rows, weights, baseline):
 
 
 def walk_forward(samples, *, folds=3):
+    if type(folds) is not int or folds < 1:
+        raise ValueError("Fold count must be a positive integer")
     times = sorted({r["at"] for r in samples})
     if len(times) < 300:
         raise ValueError("Need at least 300 usable hourly decision times for chronological evaluation")
@@ -254,7 +287,7 @@ def evaluate(directory, profile_path):
         manifest = json.loads((directory / "download.json").read_text(encoding="utf-8"))
         if not manifest.get("complete"):
             raise ValueError("The last historical download did not complete; finish it before evaluation")
-        rows = load_rows(directory)
+        rows = load_rows(directory, manifest)
         rows = [r for r in rows if manifest["start"] <= r["at"] < manifest["end"]]
         excluded = {s: set(v.get("invalid_open_times", [])) for s, v in manifest["coins"].items()}
         rows = [r for r in rows if r["at"] not in excluded.get(r["symbol"], set())]

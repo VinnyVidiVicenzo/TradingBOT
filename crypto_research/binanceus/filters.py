@@ -211,17 +211,22 @@ class SymbolRules:
 
 
 class SymbolRuleBook:
-    """All symbol rules known at one point in time.
+    """Explicit static scenario or dated observations with no backward fill."""
 
-    A run pins one rule book. When rules change mid-backtest the honest answer
-    is to re-run against the newer snapshot and compare, rather than to
-    silently interpolate -- so this class does not attempt time-travel.
-    """
+    def __init__(self, snapshots: Iterable[ExchangeRuleSnapshot], *, dated=False) -> None:
+        self.dated = dated
+        self.history = tuple(sorted(snapshots, key=lambda r: (r.symbol, r.source_received_at)))
+        self._by_symbol = {r.symbol: SymbolRules(r) for r in self.history}
 
-    def __init__(self, snapshots: Iterable[ExchangeRuleSnapshot]) -> None:
-        self._by_symbol: dict[str, SymbolRules] = {}
-        for snapshot in snapshots:
-            self._by_symbol[snapshot.symbol] = SymbolRules(snapshot)
+    @classmethod
+    def from_repository(cls, repository, symbols):
+        return cls((row for symbol in sorted(set(symbols))
+                    for row in repository.history(symbol)), dated=True)
+
+    def as_of(self, at):
+        if not self.dated:
+            return self
+        return SymbolRuleBook(r for r in self.history if r.source_received_at <= at)
 
     def __contains__(self, symbol: object) -> bool:
         return symbol in self._by_symbol

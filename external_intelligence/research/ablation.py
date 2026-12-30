@@ -36,6 +36,7 @@ How it stays honest
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 import json
 import math
 import statistics
@@ -120,6 +121,10 @@ class AblationSpec:
     notes: str = ""
 
     def validate(self) -> None:
+        from .splits import positive_units
+        positive_units(step_ms=self.step_ms, horizon_ms=self.horizon_ms)
+        if self.walk_forward is not None:
+            positive_units(initial_train_ms=self.walk_forward.initial_train_ms, test_block_ms=self.walk_forward.test_block_ms)
         if self.end <= self.start or self.step_ms <= 0 or self.horizon_ms <= 0:
             raise ValueError("need start < end and positive step and horizon")
         if self.mode == "walk_forward" and self.walk_forward is None:
@@ -220,6 +225,21 @@ def dataset_fingerprint(inputs: AblationInputs, spec: AblationSpec) -> dict[str,
 
 
 def run_ablation(spec: AblationSpec, inputs: AblationInputs) -> dict[str, Any]:
+    """Exploration never scores a reserved test. Release through the registry."""
+    return _run(spec, inputs, release=False)
+
+
+def freeze_identity(spec, inputs):
+    config = spec.to_config()
+    config["preregistration"].pop("runs_so_far", None)
+    config.update(dataset=dataset_fingerprint(inputs, spec)["sha256"],
+                  selection="predeclared experiments vs baseline, Holm-adjusted",
+                  implementation=hashlib.sha256(b"".join(
+                      p.read_bytes() for p in sorted(Path(__file__).parents[1].rglob("*.py")))).hexdigest())
+    return hashlib.sha256(json.dumps(config, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _run(spec, inputs, *, release):
     spec.validate()
     definitions = list(inputs.definitions) if inputs.definitions is not None else default_feature_definitions()
     experiments = sorted(set(spec.experiments))
@@ -250,9 +270,15 @@ def run_ablation(spec: AblationSpec, inputs: AblationInputs) -> dict[str, Any]:
         "reasons": [],
     }
 
+    diagnostic = spec.mode == "holdout" and not release
+    if spec.mode == "holdout":
+        result["freeze_id"] = freeze_identity(spec, inputs)
+        result["access"] = "validation_only" if diagnostic else "released"
     price = BarPriceSource(inputs.bars)
     baseline_builder = BaselineFeatureBuilder(inputs.bars)
     grid = list(range(spec.start, spec.end + 1, spec.step_ms))
+    if diagnostic:
+        grid = [t for t in grid if t + spec.horizon_ms < spec.holdout.validation_end]
     rows, data = _baseline_and_targets(grid, baseline_builder, price, spec)
     external, missing_by_status = _external_features(
         spec, inputs, definitions, external_needed, [r[0] for r in rows], 0
@@ -283,6 +309,16 @@ def run_ablation(spec: AblationSpec, inputs: AblationInputs) -> dict[str, Any]:
         result["reasons"] = reasons
         return result
 
+    if diagnostic:
+        fold = _folds(spec, [s.time for s in samples])[0]
+        if not fold.train or not fold.test:
+            result.update(status="INSUFFICIENT_DATA", reasons=["empty validation fold"])
+            return result
+        result["validation_diagnostics"] = {
+            str(k): _metrics(_run_folds(spec, samples, feature_sets[k], [fold]), spec)
+            for k in runnable}
+        result["folds"] = [{"kind": "validation", "train": len(fold.train), "test": len(fold.test)}]
+        return result
     evaluation = _evaluate(spec, samples, feature_sets, runnable)
     if evaluation is None:
         result["status"] = "INSUFFICIENT_DATA"

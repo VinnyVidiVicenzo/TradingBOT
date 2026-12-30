@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from crypto_research.http_policy import bounded_json_loads
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -157,7 +158,7 @@ class SignedReadOnlyTransport:
             ) from None
 
         try:
-            decoded = json.loads(body.decode("utf-8"))
+            decoded = bounded_json_loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
             raise AccountTransportError(f"GET {path} returned a non-JSON body") from None
         return SignedResponse(payload=decoded, status=status, path=path)
@@ -168,7 +169,7 @@ class SignedReadOnlyTransport:
         code: int | None = None
         message = self._redact(body.decode("utf-8", errors="replace")[:500])
         try:
-            parsed = json.loads(body.decode("utf-8"))
+            parsed = bounded_json_loads(body.decode("utf-8"))
             if isinstance(parsed, dict):
                 code = parsed.get("code")
                 message = self._redact(str(parsed.get("msg", message)))

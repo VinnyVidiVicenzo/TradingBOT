@@ -22,6 +22,8 @@ cash for the rest of the period.
 from __future__ import annotations
 
 import csv
+import json
+import uuid
 import statistics
 import sys
 from decimal import Decimal
@@ -84,7 +86,7 @@ def volume_history(repo: BarRepository, universe: list[str]) -> dict[str, dict[i
             symbol, "1d",
             start_time=parse_time("2020-06-01"), end_time=parse_time(DATA_END),
         )
-        out[symbol] = {b.open_time: (b.quote_volume or ZERO) for b in bars}
+        out[symbol] = {b.open_time: (b.quote_volume or ZERO) for b in bars if b.quote_volume is not None}
     return out
 
 
@@ -147,9 +149,12 @@ def analyse(curve: list[EquityPoint], stake: Decimal) -> dict[str, object]:
 
 def main() -> None:
     universe = load_universe()
+    exclusions = []
+    folder = Path("local") / uuid.uuid4().hex
+    folder.mkdir(parents=True)
     with open_database("data/market.sqlite") as db:
         volume = volume_history(BarRepository(db), universe)
-        rule_book = SymbolRuleBook(RuleSnapshotRepository(db).latest())
+        rule_book = SymbolRuleBook.from_repository(RuleSnapshotRepository(db), universe)
 
         rows: list[dict[str, object]] = []
         for horizon in HORIZONS:
@@ -158,10 +163,19 @@ def main() -> None:
                 end = add_months(start, horizon)
                 chosen = pick_top(volume, start)
                 try:
+                    if len(chosen) != PICK:
+                        raise ConfigError("Incomplete prior-volume history")
+                    if any(s not in rule_book.as_of(start) for s in chosen):
+                        raise ConfigError("Missing rule at window start")
                     dataset = load_dataset(
                         db, chosen, "1d", start_time=start, end_time=end
                     )
-                except ConfigError:
+                    if any([b.open_time for b in dataset.bars_by_symbol[s] if b.open_time < end]
+                           != list(range(start, end, DAY_MS)) for s in chosen):
+                        raise ConfigError("Incomplete daily price coverage")
+                except ConfigError as exc:
+                    exclusions.append({"start": to_iso(start), "end": to_iso(end), "symbols": chosen,
+                                       "stage": "input validation", "reason": str(exc)})
                     start = add_months(start, 1)
                     continue
 
@@ -187,7 +201,13 @@ def main() -> None:
                 rows.append(info)
                 start = add_months(start, 1)
 
-    out = Path("results/risk_profile.csv")
+    log = {"attempted": len(rows) + len(exclusions), "included": len(rows), "excluded": len(exclusions),
+           "exclusions": exclusions, "warning": "Selected universe may omit delisted assets."}
+    (folder / "manifest.json").write_text(json.dumps(log, indent=2), encoding="utf-8")
+    print(f"Selected universe may omit delisted assets. Exclusions recorded in {folder}")
+    if not rows:
+        return
+    out = folder / "risk_profile.csv"
     out.parent.mkdir(exist_ok=True)
     with out.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))

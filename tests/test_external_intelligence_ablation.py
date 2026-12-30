@@ -227,11 +227,23 @@ class HonestyTests(unittest.TestCase):
         self.assertEqual(set(result["experiments"]), {"0", "1"})
 
     def test_holdout_mode_scores_an_untouched_test_period_and_reports_validation_separately(self) -> None:
-        result = run_ablation(
-            spec(mode="holdout", walk_forward=None, latency_stress_ms=(),
-                 holdout=HoldoutSpec(T0 + 600 * HOUR, T0 + 800 * HOUR)),
-            Market(0.002).inputs(),
-        )
+        study = spec(mode="holdout", walk_forward=None, latency_stress_ms=(),
+                     holdout=HoldoutSpec(T0 + 600 * HOUR, T0 + 800 * HOUR))
+        inputs = Market(0.002).inputs()
+        with tempfile.TemporaryDirectory() as directory:
+            registry = ExperimentRegistry(directory)
+            preview = run_and_record(registry, study, inputs).result
+            self.assertNotIn("experiments", preview)
+            altered = dataclasses.replace(inputs, bars=[
+                dataclasses.replace(b, close=b.close * 2, high=b.high * 2)
+                if b.observable_at >= study.holdout.validation_end else b for b in inputs.bars])
+            second = run_ablation(study, altered)
+            self.assertEqual(second["validation_diagnostics"], preview["validation_diagnostics"])
+            self.assertNotEqual(second["freeze_id"], preview["freeze_id"])
+            result = run_and_record(registry, study, inputs, release=preview["freeze_id"]).result
+            self.assertEqual(result["access"], "first_recorded_release")
+            repeat = run_and_record(registry, study, inputs, release=preview["freeze_id"]).result
+            self.assertEqual(repeat["access"], "exploratory_reuse")
         self.assertEqual([f["kind"] for f in result["folds"]], ["validation", "test"])
         self.assertIn("1", result["validation_diagnostics"])
         first_test = min(t for t in range(T0 + 800 * HOUR, T0 + 971 * HOUR, HOUR))

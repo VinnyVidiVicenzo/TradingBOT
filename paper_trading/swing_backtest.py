@@ -23,6 +23,8 @@ LIMITATIONS = ("Normalized paper portfolios starting at index 100, with fraction
 
 def simulate(rows, config, start, end, *, buy_hold=False, spread="0.001"):
     by_symbol = {s: {r["at"]: r for r in rows if r["symbol"] == s} for s in SYMBOLS}
+    if sum(map(len, by_symbol.values())) != sum(r["symbol"] in SYMBOLS for r in rows):
+        raise ValueError("Duplicate swing bars")
     state = policy.initial("100", config)
     state["active"] = True
     spread = dec(spread)
@@ -35,6 +37,10 @@ def simulate(rows, config, start, end, *, buy_hold=False, spread="0.001"):
             if bar is None or any(p is None for p in past):
                 return {"status": "withheld_data_gap", "missing_at": at, "symbol": symbol,
                         "return_pct": None, "max_drawdown_pct": None}
+            # Only completed evidence can qualify the open.
+            if not past[-1].get("volume") or dec(past[-1]["volume"]) <= 0:
+                return {"status": "withheld_liquidity", "missing_at": at, "symbol": symbol,
+                        "return_pct": None, "max_drawdown_pct": None, "trade_ledger": []}
             bars[symbol] = bar
             price = dec(bar["open"])
             quotes[symbol] = policy.quote_from_bars(symbol, past, price * (1 - spread / 2), price * (1 + spread / 2), at, config)
@@ -58,9 +64,14 @@ def simulate(rows, config, start, end, *, buy_hold=False, spread="0.001"):
                 low, high = dec(bar["low"]) * (1 - spread / 2), dec(bar["high"]) * (1 - spread / 2)
                 stop, target = entry * (1 - dec(config["stop"])), entry * (1 + dec(config["target"]))
                 if low <= stop or high >= target:
-                    bid = stop if low <= stop else target
+                    bid = min(stop, dec(quotes[symbol]["bid"])) if low <= stop else target
                     reason = "Hourly stop assumption (stop wins if both hit)" if low <= stop else "Hourly profit-target assumption"
                     policy.close_position(state, symbol, {"bid": str(bid)}, at + historical.HOUR - 1, reason, actions)
+        # After the hour, withhold the entire illustration if no tape supports it.
+        for symbol, bar in bars.items():
+            if not bar.get("volume") or dec(bar["volume"]) <= 0:
+                return {"status": "withheld_liquidity", "missing_at": at, "symbol": symbol,
+                        "return_pct": None, "max_drawdown_pct": None, "trade_ledger": []}
         closing = {s: {**q, "bid": str(dec(bars[s]["close"]) * (1 - spread / 2))} for s, q in quotes.items()}
         policy.mark(state, closing)
         if state["halted"] and not buy_hold:
@@ -71,10 +82,9 @@ def simulate(rows, config, start, end, *, buy_hold=False, spread="0.001"):
         history.append({"at": at + historical.HOUR, "index": str(state["equity"])})
     if not history:
         raise ValueError("Portfolio test period is empty")
-    for symbol in list(state["positions"]):
-        policy.close_position(state, symbol, closing[symbol], end - 1, "End-of-test liquidation assumption", actions)
-    policy.mark(state, closing)
-    return {"status": "completed", "return_pct": float((dec(state["equity"]) / 100 - 1) * 100),
+    # Mark inventory at the last bid net of estimated exit costs. A reporting boundary is no fill.
+    return {"status": "completed", "open_positions": state["positions"], "cash": state["cash"],
+            "marked_inventory": str(dec(state["equity"]) - dec(state["cash"])), "return_pct": float((dec(state["equity"]) / 100 - 1) * 100),
             "max_drawdown_pct": float(dec(state["drawdown"]) * 100), "fees_index_units": state["fees"],
             "exits": state["exits"], "wins": state["wins"], "halted": state["halted"], "equity_curve": history,
             "trade_ledger": [event for event in actions if event["action"] in ("BUY", "SELL")]}

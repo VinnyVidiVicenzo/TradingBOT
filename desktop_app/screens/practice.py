@@ -182,7 +182,7 @@ class PracticeScreen(ttk.Frame):
         lines = ["Advisory model only — never changes purchases, sales or spending limits.",
                  "Task: estimate whether a hypothetical purchase now would gain after costs about one hour later.",
                  f"Learned outcomes: {model['labels']} | Pending: {counts.get('pending', 0)} | Expired: {counts.get('expired', 0)}",
-                 f"Active advisory model: {model['champion']['id']} | Updates accepted: {model['promotions']} | Rollbacks: {model['rollbacks']}",
+                 f"Active advisory model: {model['champion']['id']} | Selections including legacy: {model['promotions']} | Rollbacks: {model['rollbacks']}",
                  model["message"]]
         if model["champion"]["id"] == "baseline-0":
             lines.append("The active 0.50 estimate is a neutral reference, not a validated 50% chance of profit.")
@@ -266,7 +266,7 @@ class PracticeScreen(ttk.Frame):
         return ("Separate pretend trials do not spend your wallet. Each discovery/validation phase needs at least "
                 "168 observed hours and 10 completed trades per compared rule. A challenger must beat cash and "
                 "the current rule by $1 after costs, with no greater drawdown. Offline hours do not count. "
-                "This is not proof of future profits.\n\n" + (trials or "No trial results yet."))
+                "A qualified rule requires local human review. This is not proof of future profits.\n\n" + (trials or "No trial results yet."))
 
     def start(self):
         if self._busy or self._closed:

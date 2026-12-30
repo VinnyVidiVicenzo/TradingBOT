@@ -10,8 +10,7 @@ length of time, so the spread of outcomes is visible instead of hidden.
 The orchestration deliberately mirrors scripts/risk_profile.py (open the
 database once, build the rule book once, step start months with add_months,
 a fresh strategy per window, skip a window when the engine refuses its data).
-Its output was checked against results/start_date_sweep_12m.csv from that
-earlier research: all 60 months matched to the cent.
+Earlier outputs predate dated rule checks and require a separate replay.
 
 Nothing here is recorded in experiments/ (the research log): a sweep is
 dozens of exploratory runs, not one experiment. plan_history.py keeps a
@@ -110,12 +109,19 @@ def run_sweep(request: SweepRequest) -> SweepResult:
     starts = month_starts(request.first_open_ms, request.last_open_ms, request.hold_months)
     outcomes: list[WindowOutcome] = []
     skipped = 0
+    exclusions = []
     with open_database(request.db_path) as db:
         rule_book = _load_rule_book(db, request)
         for start_ms in starts:
-            outcome = _run_window(db, rule_book, request, start_ms)
+            try:
+                outcome = _run_window(db, rule_book, request, start_ms)
+                reason = "missing boundary prices or excessive gap"
+            except ConfigError as exc:
+                outcome, reason = None, str(exc)
             if outcome is None:
                 skipped += 1
+                exclusions.append({"start": start_ms, "stage": "window", "symbols": list(request.symbols),
+                                   "reason": reason})
             else:
                 outcomes.append(outcome)
     return SweepResult(
@@ -125,20 +131,21 @@ def run_sweep(request: SweepRequest) -> SweepResult:
         hold_months=request.hold_months,
         outcomes=tuple(outcomes),
         skipped=skipped,
-        provenance={"code_sha256": source_identity(), "rules": rule_identity(rule_book)},
+        provenance={"exclusions": exclusions, "attempted": len(starts), "included": len(outcomes),
+                    "universe": "selected symbols only, survivor bias possible", "code_sha256": source_identity(), "rules": rule_identity(rule_book)},
     )
 
 
 def _load_rule_book(db: Database, request: SweepRequest) -> SymbolRuleBook:
     # Same two checks (and wording, which errors.py recognises) as
     # crypto_research.experiments.runner._execute.
-    rules = RuleSnapshotRepository(db).latest()
+    rules = SymbolRuleBook.from_repository(RuleSnapshotRepository(db), request.symbols)
     if not rules:
         raise ConfigError(
             f"no exchangeInfo snapshots in {request.db_path}; run "
             "`python -m crypto_research data refresh-rules` first"
         )
-    rule_book = SymbolRuleBook(rules)
+    rule_book = rules
     missing = [symbol for symbol in request.symbols if symbol not in rule_book]
     if missing:
         raise ConfigError(
@@ -164,17 +171,16 @@ def _run_window(
             )
         )
     )
-    try:
-        dataset = load_dataset(
-            db,
-            config.data.symbols,
-            config.data.interval,
-            start_time=config.data.start_time,
-            end_time=config.data.end_time,
-            max_gap_intervals=config.data.max_gap_intervals,
-        )
-    except ConfigError:
-        return None
+    if any(symbol not in rule_book.as_of(start_ms) for symbol in request.symbols):
+        raise ConfigError("Missing rule snapshot at the start of this window")
+    dataset = load_dataset(
+        db,
+        config.data.symbols,
+        config.data.interval,
+        start_time=config.data.start_time,
+        end_time=config.data.end_time,
+        max_gap_intervals=config.data.max_gap_intervals,
+    )
     if not _covers_window(dataset, start_ms, end_ms, config.data.max_gap_intervals):
         return None
 

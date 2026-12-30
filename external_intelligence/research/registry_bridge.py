@@ -37,7 +37,7 @@ from .ablation import (
     MODEL_EXCLUDED_METRICS,
     AblationInputs,
     AblationSpec,
-    run_ablation,
+    run_ablation, _run, freeze_identity,
 )
 from .hypotheses import count_prior_runs
 from .linear import MODEL_VERSION
@@ -76,6 +76,7 @@ def run_and_record(
     inputs: AblationInputs,
     *,
     created_at: int | None = None,
+    release: str | None = None,
 ) -> RecordedRun:
     """Run an ablation and write it to the registry, whatever the outcome."""
     if "runs_so_far" not in spec.preregistration:
@@ -86,7 +87,26 @@ def run_and_record(
     error: str | None = None
     trace: str | None = None
     try:
-        result = run_ablation(spec, inputs)
+        if release is None:
+            result = run_ablation(spec, inputs)
+        else:
+            if spec.mode != "holdout" or freeze_identity(spec, inputs) != release:
+                raise ValueError("Holdout release does not match frozen inputs and settings")
+            if not any((r.get("metrics") or {}).get("freeze_id") == release and
+                       r["metrics"].get("access") == "validation_only" and r["status"] == "COMPLETED"
+                       for r in registry.iter_runs()):
+                raise ValueError("Record validation before releasing the test")
+            import sqlite3
+            from contextlib import closing
+            # Reserve before scoring. Even failed reads consume the window.
+            with closing(sqlite3.connect(registry.root / "holdout_access.sqlite")) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("CREATE TABLE IF NOT EXISTS access_v1(symbol TEXT, start INTEGER, end INTEGER, at INTEGER, freeze TEXT)")
+                key = (spec.market_symbol, spec.holdout.validation_end, spec.end + spec.horizon_ms)
+                prior = db.execute("SELECT 1 FROM access_v1 WHERE symbol=? AND end>=? AND start<=?", key).fetchone()
+                db.execute("INSERT INTO access_v1 VALUES(?,?,?,?,?)", (*key, stamp, release))
+            result = _run(spec, inputs, release=True)
+            result["access"] = "exploratory_reuse" if prior else "first_recorded_release"
         if result["status"] != "COMPLETED":
             error = f"{result['status']}: " + "; ".join(result["reasons"])
     except Exception as exc:  # recorded, not swallowed: the record carries the traceback
@@ -94,6 +114,8 @@ def run_and_record(
         trace = traceback.format_exc()
 
     config = spec.to_config()
+    if release is not None:
+        config["release"] = release
     config["features"] = _features_by_experiment(inputs, spec)
     config["providers"] = dict(inputs.providers) if inputs.providers is not None else "defaults"
     digest = config_hash(config)

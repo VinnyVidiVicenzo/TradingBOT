@@ -31,6 +31,7 @@ bullish or bearish label from any of this.
 from __future__ import annotations
 
 import json
+from crypto_research.http_policy import bounded_json_loads
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
@@ -134,7 +135,7 @@ class BinanceUSTradesAdapter(ExecutedActivityAdapter):
             params["fromId"] = str(from_id)
         self.last_response = fetcher.fetch(FetchRequest(BASE_URL + AGG_TRADES_PATH, params))
         try:
-            payload = json.loads(self.last_response.body.decode("utf-8"))
+            payload = bounded_json_loads(self.last_response.body.decode("utf-8"))
         except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             raise ProviderSchemaError("invalid trade response JSON") from exc
         if not isinstance(payload, list):

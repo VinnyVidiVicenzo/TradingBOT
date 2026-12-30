@@ -190,7 +190,7 @@ class PortfolioTests(unittest.TestCase):
                 b = replace(bar, symbol=symbol)
                 self.rows.append(historical.normalize(b, symbol, END - 300 * historical.HOUR, END))
 
-    def test_portfolio_returns_include_both_fee_sides_and_liquidate_at_test_end(self):
+    def test_portfolio_returns_include_fees_and_mark_remaining_inventory(self):
         result = swing_backtest.simulate(self.rows, self.config, END - 100 * historical.HOUR, END)
         self.assertEqual(result["status"], "completed")
         self.assertGreater(result["exits"], 0)
@@ -199,7 +199,7 @@ class PortfolioTests(unittest.TestCase):
         self.assertGreaterEqual(result["max_drawdown_pct"], 0)
         ledger = result["trade_ledger"]
         net_cash = Decimal(100) + sum((Decimal(e.get("proceeds", "0")) - Decimal(e.get("spend", "0")) for e in ledger), Decimal(0))
-        self.assertAlmostEqual(float(net_cash), 100 * (1 + result["return_pct"] / 100), places=9)
+        self.assertAlmostEqual(float(net_cash + Decimal(result["marked_inventory"])), 100 * (1 + result["return_pct"] / 100), places=9)
         self.assertAlmostEqual(sum(Decimal(e["fee"]) for e in ledger), Decimal(result["fees_index_units"]), places=20)
 
     def test_chronological_portfolio_artifact_keeps_frozen_inputs_and_fee_provenance(self):

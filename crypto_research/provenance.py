@@ -12,8 +12,11 @@ from .decimals import format_decimal
 
 def rule_identity(rule_book) -> dict:
     snapshots = {s: asdict(rule_book.get(s).snapshot) for s in rule_book.symbols}
-    text = json.dumps(snapshots, sort_keys=True, default=lambda v: format_decimal(v))
-    return {"sha256": hashlib.sha256(text.encode()).hexdigest(), "snapshots": json.loads(text)}
+    scope = "dated_receipt_v1" if rule_book.dated else "static_rule_scenario"
+    text = json.dumps({"scope": scope, "history": [asdict(r) for r in rule_book.history]}, sort_keys=True, default=lambda v: format_decimal(v))
+    return {"sha256": hashlib.sha256(text.encode()).hexdigest(), "scope": scope,
+            "snapshots": json.loads(json.dumps(snapshots, default=format_decimal)),
+            "history": json.loads(text)["history"]}
 
 
 def source_identity(root: Path | None = None) -> str:

@@ -140,13 +140,13 @@ def input_identity(config: ExperimentConfig) -> dict[str, Any]:
 
 def _load_inputs(config: ExperimentConfig):
     with open_database(config.data.db_path) as db:
-        rules = RuleSnapshotRepository(db).latest()
+        rules = SymbolRuleBook.from_repository(RuleSnapshotRepository(db), config.data.symbols)
         if not rules:
             raise ConfigError(
-                f"no exchangeInfo snapshots in {config.data.db_path}; run "
+                f"no exchangeInfo snapshots for {config.data.symbols} in {config.data.db_path}; run "
                 "`python -m crypto_research data refresh-rules` first"
             )
-        rule_book = SymbolRuleBook(rules)
+        rule_book = rules
         missing = [s for s in config.data.symbols if s not in rule_book]
         if missing:
             raise ConfigError(

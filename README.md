@@ -167,7 +167,7 @@ elapsed days, and ten completed trades in each compared portfolio. A qualifying
 challenger must beat both $200 cash and the incumbent by at least $1 after costs,
 with no larger peak-to-trough fall. The chosen challenger is then frozen and tested
 from fresh equal wallets for another such period, with the same requirements.
-Only a confirmed improvement changes future entry decisions; existing holdings,
+A qualified candidate awaits explicit local review. Selection preserves existing holdings,
 the $200 starting budget, position caps, fees and exit/loss limits stay unchanged.
 
 Learning runs only on observations received while practice is running. Paused,
@@ -244,8 +244,7 @@ Multiple epochs and correlated outcomes can still overfit these gates.
 Versioned JSON checkpoints with hashes, prediction/outcome rows and model events
 are saved locally alongside the wallet. Two nonoverlapping blocks of 50 champion
 outcomes scoring more than 0.03 worse than the frequency baseline trigger an
-advisory rollback to the prior model if it scored better, otherwise to the initial
-constant model. Candidate validation is cancelled and fresh training is required.
+alert for human review. Candidate validation pauses. Only a recorded human decision can change the reference.
 This monitors forecast deterioration; it cannot guarantee detection of every
 market change. Scores are also grouped by observed market condition. Estimates
 are explicitly uncalibrated, not dependable confidence percentages.
@@ -365,9 +364,7 @@ that identifies neither effect cannot be produced by accident.
 - Two runs of one configuration produce byte-identical orders and metrics.
 - No module can reach a live order path.
 
-```
-940 tests, 0 failures (9 live-API tests skipped by default)
-```
+See [audit repairs and verification](docs/trading-bot/AUDIT_REPAIRS.md) for the offline test matrix, data compatibility and paper review commands.
 
 Live API checks are opt-in, so the default run is offline and deterministic:
 

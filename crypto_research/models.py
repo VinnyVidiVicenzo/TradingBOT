@@ -312,6 +312,7 @@ def decimal_fields_to_str(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def holding_from_mapping(payload: Mapping[str, Any]) -> PortfolioHolding:
     basis = payload.get("cost_basis_per_unit")
+    from .timeutil import parse_time
     return PortfolioHolding(
         asset=str(payload["asset"]).upper(),
         quantity=dec(payload["quantity"]),
@@ -322,7 +323,7 @@ def holding_from_mapping(payload: Mapping[str, Any]) -> PortfolioHolding:
             else None
         ),
         source=str(payload.get("source", "user_supplied")),
-        as_of=int(payload.get("as_of", 0)),
+        as_of=parse_time(payload.get("as_of", 0)),
     )
 
 

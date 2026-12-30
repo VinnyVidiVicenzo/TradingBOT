@@ -10,6 +10,8 @@ from crypto_research.market_universe import SYMBOLS, LEGACY_SYMBOLS
 
 
 def validate(payload):
+    if not isinstance(payload.get("fees"), dict):
+        raise ValueError("Missing fee table")
     supplied = set(payload["fees"])
     if (payload.get("version") != 1 or not set(LEGACY_SYMBOLS) <= supplied
             or not supplied <= set(SYMBOLS)):
@@ -20,6 +22,9 @@ def validate(payload):
     assumed = sorted(set(assumed) | (set(SYMBOLS) - supplied))
     fees = {}
     for symbol in SYMBOLS:
+        if symbol in supplied and (not isinstance(payload["fees"][symbol], dict)
+                                   or not {"maker", "taker"} <= payload["fees"][symbol].keys()):
+            raise ValueError("Each reported market needs both fee rates")
         fees[symbol] = {}
         for side in ("maker", "taker"):
             rate = dec(payload["fees"][symbol][side]) if symbol in supplied else dec("0.004")
@@ -32,7 +37,9 @@ def validate(payload):
     observed = payload.get("observed_at")
     if observed is not None and (type(observed) is not int or not 0 <= observed < 2**63):
         raise ValueError("Invalid fee snapshot time")
-    result = {"version": 1, "fees": fees, "slippage": format_decimal(slip),
+    if payload.get("verification") == "account_reported" and observed is None:
+        raise ValueError("Account fee observations require an observation time")
+    result = {"version": 1, "units": "fraction", "fees": fees, "slippage": format_decimal(slip),
               "source": str(payload.get("source", "user supplied"))[:160], "observed_at": observed,
               "assumed_symbols": assumed,
               "verification": payload.get("verification", "user_supplied"),

@@ -146,6 +146,8 @@ def _dispatch(args, client: BinanceUSAccountClient, observed_iso: str) -> int:
         snapshot = client.account()
         symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
         per_symbol = fees_for_symbols(client, symbols)
+        if snapshot.commission is None or set(symbols) - per_symbol.keys():
+            raise ValueError("Missing account or requested symbol rates")
         if args.research_profile:
             required = tuple(s for s in SYMBOLS if s in symbols)
             if not set(LEGACY_SYMBOLS) <= set(required):

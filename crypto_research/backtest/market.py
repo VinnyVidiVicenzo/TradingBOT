@@ -21,7 +21,8 @@ from ..models import MarketBar, MarketQuote
 class MarketState:
     """Everything observed so far, in arrival order."""
 
-    def __init__(self, history_limit: int | None = None) -> None:
+    def __init__(self, history_limit: int | None = None, *, max_age_ms: int = 90_000) -> None:
+        self._max_age_ms = max_age_ms
         self._bars: dict[str, list[MarketBar]] = {}
         self._last_quote: dict[str, MarketQuote] = {}
         self._history_limit = history_limit
@@ -108,7 +109,7 @@ class MarketState:
 
     def observed_half_spread_fraction(self, symbol: str, at: int) -> Decimal | None:
         quote = self._last_quote.get(symbol)
-        if quote is None or quote.observable_at > at or quote.mid <= 0:
+        if quote is None or not 0 <= at - quote.observable_at <= self._max_age_ms or quote.bid <= 0:
             return None
         return div(quote.spread, quote.mid) / 2
 
@@ -116,7 +117,7 @@ class MarketState:
         bar = self.last_bar(symbol)
         if bar is None or bar.observable_at > at:
             return None
-        return bar.quote_volume
+        return bar.quote_volume if 0 <= at - bar.observable_at <= self._max_age_ms else None
 
 
 class MarketView:

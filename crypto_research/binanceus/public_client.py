@@ -169,14 +169,18 @@ class BinanceUSPublicClient:
         return [parse_ticker_24h(row, received_at=response.received_at) for row in rows]
 
     def depth(self, symbol: str, limit: int = 100) -> Mapping[str, Any]:
-        """Raw order-book depth. Returned unparsed; V1 only uses top of book."""
+        """Raw order-book depth, preserving the historical mapping interface."""
+        return self.depth_observation(symbol, limit)[0]
+
+    def depth_observation(self, symbol: str, limit: int = 100):
+        """Raw depth and local receipt time, independent of candle timestamps."""
         if limit not in VALID_DEPTH_LIMITS:
             raise ConfigError(
                 f"depth limit {limit} is not accepted by Binance.US; "
                 f"use one of {VALID_DEPTH_LIMITS}"
             )
         response = self._transport.get("/api/v3/depth", {"symbol": symbol, "limit": limit})
-        return response.payload
+        return response.payload, response.received_at
 
     # -- candlesticks ------------------------------------------------------
 

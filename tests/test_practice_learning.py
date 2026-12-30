@@ -66,17 +66,18 @@ class LearningGateTests(unittest.TestCase):
         self.assertEqual(self.learner["phase"], "discovery")
         self.assertEqual(self.learner["active_rule"], "standard")
 
-    def test_validation_promotes_only_after_new_time_and_sufficient_samples(self):
+    def test_validation_qualifies_only_after_new_time_and_sufficient_samples(self):
         self.ready("validation")
         self.learner["portfolios"]["selective"]["exits"] = 9
         self.advance(168 * HOUR)
         self.assertEqual(self.learner["active_rule"], "standard")
         self.learner["portfolios"]["selective"]["exits"] = 10
         self.advance(169 * HOUR)
-        self.assertEqual(self.learner["active_rule"], "selective")
-        self.assertEqual(self.learner["promotions"], 1)
+        self.assertEqual(self.learner["active_rule"], "standard")
+        self.assertEqual(self.learner["pending_review"]["candidate"], "selective")
+        self.assertEqual(self.learner["promotions"], 0)
         self.assertEqual(self.learner["phase"], "discovery")
-        self.assertTrue(any(r[0] == "ADAPT" for r in self.records))
+        self.assertTrue(any(r[0] == "REVIEW" for r in self.records))
 
     def test_apparent_gain_without_cash_edge_or_with_more_drawdown_is_rejected(self):
         for equity, drawdown in (("199", "0.01"), ("202.5", "0.01"), ("205", "0.02")):
@@ -101,7 +102,8 @@ class LearningGateTests(unittest.TestCase):
         self.ready("validation")
         self.assertNotIn("very_selective", self.learner["portfolios"])
         self.advance(168 * HOUR)
-        self.assertEqual(self.learner["active_rule"], "selective")
+        self.assertEqual(self.learner["active_rule"], "standard")
+        self.assertEqual(self.learner["pending_review"]["candidate"], "selective")
 
     def test_actual_outcomes_include_losses_and_net_amounts(self):
         learning.actual_outcome(self.learner, "BUY", {})

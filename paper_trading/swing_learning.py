@@ -42,7 +42,8 @@ def _validate(q, at):
             and all(type(x) in (int, float) and math.isfinite(x) and abs(x) <= 1 for x in values)
             and 0 <= at - q["received_at"] <= 60_000 and q["bar_time"] % HOUR == 0
             and HOUR <= at - q["bar_time"] <= 2 * HOUR + 60_000
-            and 0 < dec(q["bid"]) <= dec(q["ask"]))
+            and 0 < dec(q["bid"]) <= dec(q["ask"]) <= dec(q["bid"]) * dec("1.01")
+            and min(dec(q.get("bid_size", 0)), dec(q.get("ask_size", 0))) > 0)
 
 
 def _net(bid, row):
@@ -225,7 +226,7 @@ def record(path, config, quotes, at, decisions, capital, *, entries_allowed=True
             status = "pending"
             if due <= q["received_at"] <= at:
                 net = _net(q["bid"], sample)
-                sample.update(outcome=int(net > 0), net_return=str(net), outcome_at=q["received_at"],
+                sample.update(lag_ms=q["received_at"] - due, outcome=int(net > 0), net_return=str(net), outcome_at=q["received_at"],
                               worst_observed_net=str(_net(sample["min_bid"], sample)))
                 if trial:
                     _score(trial, sample, q["received_at"])

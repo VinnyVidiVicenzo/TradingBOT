@@ -243,6 +243,8 @@ def compute_metrics(result: RunResult) -> RunMetrics:
                     )
 
         metrics.uninvested_cash_by_asset = dict(portfolio.cash.totals_by_asset())
+        for code, balance in portfolio.reserves.items():
+            metrics.uninvested_cash_by_asset[code] = metrics.uninvested_cash_by_asset.get(code, ZERO) + balance
         if curve:
             metrics.uninvested_cash_value = curve[-1].cash_value
             if curve[-1].total_value > 0:

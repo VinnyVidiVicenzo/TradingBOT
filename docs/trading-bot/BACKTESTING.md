@@ -123,7 +123,7 @@ then, every fee figure here is an input to be justified, not a fact.
 
 ### Spread
 
-`FixedSpreadModel` takes a half-spread in basis points, optionally per symbol.
+`FixedSpreadModel` takes the full bid/ask spread in basis points, optionally per symbol. Five bps means 0.05% total or 0.025% on each side of the midpoint. Observed half-spreads are used directly. Slippage is separate.
 With `prefer_observed = true` a real top-of-book quote in the dataset wins over
 the assumption; on a bar-only dataset there is no observed spread and the
 assumption is used.

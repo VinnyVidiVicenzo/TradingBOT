@@ -325,9 +325,9 @@ class SplitTests(unittest.TestCase):
     def test_holdout_trains_on_the_past_and_purges_samples_whose_outcome_reaches_the_test(self) -> None:
         folds = {f.kind: f for f in holdout_folds(self.TIMES, self.HORIZON, HoldoutSpec(50 * HOUR, 75 * HOUR))}
         validation, test = folds["validation"], folds["test"]
-        self.assertEqual(validation.train, tuple(range(0, 46)))  # 46..49 would see into the validation period
-        self.assertEqual(validation.test, tuple(range(50, 75)))
-        self.assertEqual(test.train, tuple(range(0, 71)))
+        self.assertEqual(validation.train, tuple(range(0, 45)))  # 45..49 would see into the validation period
+        self.assertEqual(validation.test, tuple(range(50, 70)))
+        self.assertEqual(test.train, tuple(range(0, 70)))
         self.assertEqual(test.test, tuple(range(75, 100)))
         for fold in (validation, test):
             assert_no_leakage(self.TIMES, self.HORIZON, fold)
@@ -336,7 +336,7 @@ class SplitTests(unittest.TestCase):
     def test_walk_forward_expands_the_training_window_over_consecutive_test_blocks(self) -> None:
         folds = walk_forward_folds(self.TIMES, self.HORIZON, WalkForwardSpec(40 * HOUR, 20 * HOUR))
         self.assertEqual([f.name for f in folds], ["wf_01", "wf_02", "wf_03"])
-        self.assertEqual([len(f.train) for f in folds], [36, 56, 76])
+        self.assertEqual([len(f.train) for f in folds], [35, 55, 75])
         self.assertEqual([f.test[0] for f in folds], [40, 60, 80])
         seen: set[int] = set()
         for fold in folds:

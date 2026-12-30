@@ -511,7 +511,7 @@ class ZoneBoundaryTests(unittest.TestCase):
             "else:\n"
             "    raise AssertionError('import blocker did not work')\n"
             "import importlib\n"
-            f"modules = {[str(p.relative_to(REPO_ROOT).with_suffix('')).replace(chr(92), '.').removesuffix('.__init__') for p in _engine_modules()]!r}\n"
+            f"modules = {['.'.join(p.relative_to(REPO_ROOT).with_suffix('').parts).removesuffix('.__init__') for p in _engine_modules()]!r}\n"
             "for module in sorted(set(modules)):\n"
             "    importlib.import_module(module)\n"
             "print('clean')\n"

@@ -64,10 +64,15 @@ class BacktestConfig:
     decision_times: Sequence[int] | None = None
     history_limit: int | None = None
     seed: int = 0
+    locked_cash: Mapping[str, Decimal] = field(default_factory=dict)
+    spending_budget: Mapping[str, Decimal] | None = None
 
     def __post_init__(self) -> None:
         if self.end_time < self.start_time:
             raise ConfigError("end_time precedes start_time")
+        for amounts in (self.locked_cash, self.spending_budget or {}):
+            if any(k != k.upper() or not v.is_finite() or v < 0 for k, v in amounts.items()):
+                raise ConfigError("Invalid reserve or spending budget")
         for asset, amount in self.initial_cash.items():
             if asset != asset.upper():
                 raise ConfigError(f"cash asset {asset!r} must be upper case")
@@ -79,6 +84,9 @@ class BacktestConfig:
             "start_time": self.start_time,
             "end_time": self.end_time,
             "valuation_asset": self.valuation_asset,
+            "locked_cash": {k: format_decimal(v) for k, v in self.locked_cash.items()},
+            "spending_budget": None if self.spending_budget is None else {
+                k: format_decimal(v) for k, v in self.spending_budget.items()},
             "initial_cash": {
                 asset: format_decimal(amount)
                 for asset, amount in sorted(self.initial_cash.items())
@@ -188,7 +196,12 @@ class Backtester:
             starting_holdings=config.starting_holdings,
             valuation_asset=config.valuation_asset,
         )
+        portfolio.reserves.update(config.locked_cash)
         for asset, amount in sorted(config.initial_cash.items()):
+            if config.spending_budget is not None or config.locked_cash:
+                allowed = min(amount, (config.spending_budget or {}).get(asset, ZERO))
+                portfolio.reserves[asset] = portfolio.reserves.get(asset, ZERO) + (amount - allowed)
+                amount = allowed
             if amount > 0:
                 portfolio.cash.deposit(
                     asset,
@@ -198,7 +211,7 @@ class Backtester:
                     reason="initial available cash",
                 )
 
-        market = MarketState(history_limit=config.history_limit)
+        market = MarketState(history_limit=config.history_limit, max_age_ms=config.execution.max_reference_age_ms)
         simulator = ExecutionSimulator(
             rule_book=self.rule_book,
             costs=config.costs,
@@ -230,7 +243,7 @@ class Backtester:
                     now=config.start_time,
                     market=MarketView(market, config.start_time),
                     portfolio=PortfolioView(portfolio),
-                    rules=self.rule_book,
+                    rules=self.rule_book.as_of(config.start_time),
                     eligible_symbols=self.dataset.symbols,
                     decision_index=-1,
                     run_id=run_id,
@@ -275,7 +288,7 @@ class Backtester:
                     now=event.time,
                     market=MarketView(market, event.time),
                     portfolio=PortfolioView(portfolio),
-                    rules=self.rule_book,
+                    rules=self.rule_book.as_of(event.time),
                     eligible_symbols=self.dataset.symbols,
                     decision_index=decision_index,
                     run_id=run_id,

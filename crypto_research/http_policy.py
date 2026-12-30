@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import urllib.parse
 import urllib.request
 
@@ -27,3 +28,28 @@ def pagination_url(value, current: str, *, host: str) -> str | None:
             or parts.path != "/v4/timeseries/asset-metrics" or parts.fragment):
         raise ValueError("pagination must remain on the expected HTTPS origin and endpoint")
     return url
+
+
+MAX_DEPTH = 128
+
+
+def bounded_json_loads(text: str):
+    depth = 0
+    quoted = escaped = False
+    for char in text:
+        if escaped:
+            escaped = False
+        elif quoted and char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char in "[{":
+                depth += 1
+                if depth > MAX_DEPTH:
+                    raise ValueError("JSON nesting limit exceeded")
+            elif char in "]}":
+                depth -= 1
+                if depth < 0:
+                    raise ValueError("unbalanced JSON")
+    return json.loads(text)

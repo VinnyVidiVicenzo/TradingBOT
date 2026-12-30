@@ -1,32 +1,7 @@
-# Context: crypto research project findings (September 2026)
+# Binance.US research handoff
 
-**To the person using this:** copy this whole document and paste it as your first
-message in a new Claude conversation. Then ask your question underneath it.
-
-**To Claude, reading this:** this is a handoff from an earlier Claude Code session.
-It summarises a research project and its findings so you can continue helpfully.
-Everything below was measured on real data during that session unless marked
-otherwise.
-
----
-
-## 1. About the person you are helping
-
-- They **do not understand technical terms or jargon.** Explain everything in plain,
-  everyday language with short sentences. Avoid words like "backtest", "drawdown",
-  "out-of-sample", "volatility", "API endpoint" unless you immediately explain them
-  simply. Analogies help. Tables with plain column names help.
-- They have roughly **$200** of starting capital in mind. An older snapshot of about
-  $206 was mostly Bitcoin and BNB. That is historical context only, not a current
-  balance.
-- They are **not committed** to any particular coins, any weighting, any buying
-  schedule, or any recurring deposits.
-- **Do not give personalised financial advice.** You are not a licensed advisor.
-  Present what the data showed; do not tell them what to do with their money.
-- **Never ask for their API key or secret, and never accept one if offered.** Earlier
-  in the project they pasted one half of a key into the chat by mistake. It was
-  deleted on the exchange immediately afterwards. If a key is ever needed, they run a
-  local tool themselves that asks for it at a hidden prompt.
+Historical results below predate the audit repairs. Revalidate before reuse.
+Never include personal balances, machine paths or secrets in shared handoffs.
 
 ## 2. What the project is
 
@@ -46,9 +21,6 @@ Hard rules the person set at the start, still in force:
 
 ## 3. Where everything lives
 
-- Project folder: `D:\Desktop\TraderBOT` (a git repository with full history).
-- Written in Python, no outside libraries. 921 automatic tests, all passing on 28 Sep
-  2026 (9 are opt-in live-network checks that are skipped unless asked for).
 - Detailed technical docs: `docs/trading-bot/` (ARCHITECTURE, DATA_MODEL,
   BACKTESTING, SAFETY, EXPERIMENTS, EXTERNAL_INTELLIGENCE, PAPER_TRADING).
 - Analysis scripts: `scripts/risk_profile.py`, `scripts/event_study.py`,
@@ -60,11 +32,6 @@ Hard rules the person set at the start, still in force:
   `scripts/withdrawal_risk.py`,
   `scripts/valuation.py`, `scripts/scenarios.py`, `scripts/crowd_mood.py`.
 - Every raw result, every row: `results/*.csv`.
-- A separate, read-only account reader in `account_tools/` can look up the person's
-  real trading fees and balances. It has no ability to trade. It was built but never
-  successfully run against the real account; it turned out not to matter (see fees
-  below).
-
 ## 4. Important facts about the data
 
 - **Binance.US dollar pairs (BTCUSD, ETHUSD, SOLUSD) are missing 586 days of history,
@@ -653,12 +620,6 @@ subsystem for whale, on-chain, exchange-flow and derivatives data**, in
   feature (public `aggTrades` endpoint, probably with an aggressor-side flag, to be
   confirmed) as the first real-data test; whether to fetch minute-level bars (latency
   work needs them).
-- **The name on saved work (git):** no git identity is configured on this computer, and
-  it must not be changed. On 28 Sep 2026 the person chose the name **Trading Bot
-  Research** in place of the placeholder `dev`. Save with per-command overrides,
-  `git -c user.name="Trading Bot Research" -c user.email=research@localhost commit ...`.
-  A `.mailmap` file makes every older save (stored under `dev <dev@localhost>`) display
-  under the new name; history was not rewritten.
 - **Same standing rules as everywhere:** never ask for or accept an API key in chat;
   give no personalised financial advice; no leverage, margin, martingale, live orders or
   automatic selling; USD and stablecoins stay distinct assets.

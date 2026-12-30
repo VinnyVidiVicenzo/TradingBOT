@@ -122,7 +122,7 @@ class SpreadModel(Protocol):
 
 @dataclass(slots=True)
 class FixedSpreadModel:
-    """Constant half-spread in basis points, optionally per symbol.
+    """Constant full bid/ask spread in basis points, optionally per symbol.
 
     When a real top-of-book quote is available the simulator passes it in as
     ``observed`` and ``prefer_observed`` makes it win. On a bar-only dataset
@@ -132,7 +132,7 @@ class FixedSpreadModel:
     default_bps: Decimal = dec("5")
     per_symbol_bps: Mapping[str, Decimal] = field(default_factory=dict)
     prefer_observed: bool = True
-    note: str = "ASSUMPTION: flat half-spread, not measured from order-book history."
+    note: str = "ASSUMPTION: flat full bid/ask spread, not measured from order-book history."
 
     def half_spread_fraction(self, symbol: str, *, observed: Decimal | None) -> Decimal:
         if self.prefer_observed and observed is not None and observed >= 0:
@@ -143,6 +143,7 @@ class FixedSpreadModel:
     def describe(self) -> dict[str, object]:
         return {
             "model": "FixedSpreadModel",
+            "units": "full_bid_ask_bps_v1",
             "default_bps": format_decimal(self.default_bps),
             "per_symbol_bps": {
                 symbol: format_decimal(value)

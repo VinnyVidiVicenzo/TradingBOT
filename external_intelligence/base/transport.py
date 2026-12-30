@@ -17,6 +17,7 @@ It is deliberately unable to authenticate, which is what keeps this zone's claim
 from __future__ import annotations
 
 import json
+from crypto_research.http_policy import bounded_json_loads
 import socket
 import time
 import urllib.error
@@ -182,6 +183,6 @@ def fetch_json(fetcher: Fetcher, request: FetchRequest) -> Any:
     """Fetch and decode a JSON body, or raise a provider error."""
     response = fetcher.fetch(request)
     try:
-        return json.loads(response.body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        return bounded_json_loads(response.body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ProviderSchemaError("reply was not valid UTF-8 JSON") from exc

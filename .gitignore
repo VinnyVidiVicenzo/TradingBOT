@@ -35,3 +35,16 @@ logs/
 *.pem
 *.key
 secrets/
+
+# Private exports, derived state and database sidecars
+data/user_supplied/*
+!data/user_supplied/README*
+local/
+exports/
+*.local.toml
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.p12
+*.pfx

@@ -98,6 +98,8 @@ def tick(
     resolved_rehearsal = resolved_for_end_time(plan.rehearsal, end_time)
     resolved_benchmark = resolved_for_end_time(plan.benchmark, end_time)
 
+    from .plan import _require_shared_data
+    _require_shared_data(resolved_rehearsal, resolved_benchmark)
     rehearsal_track = _run_or_reuse("rehearsal", resolved_rehearsal, registry)
     benchmark_track = _run_or_reuse("benchmark", resolved_benchmark, registry)
 
@@ -124,6 +126,9 @@ def latest_completed(registry: ExperimentRegistry, experiment_name: str) -> dict
 
 def latest_completed_pair(registry: ExperimentRegistry, plan: RehearsalPlan):
     """Only compare current-config runs at the same horizon on identical data."""
+    from .plan import _require_shared_data
+    _require_shared_data(plan.rehearsal, plan.benchmark)
+
     def matching(config):
         records = []
         for entry in registry.list_runs():
@@ -141,6 +146,9 @@ def latest_completed_pair(registry: ExperimentRegistry, plan: RehearsalPlan):
     benchmark = [r for r in matching(plan.benchmark)
                  if r["date_range"] == current["date_range"]
                  and r["dataset_version"] == current["dataset_version"]
+                 and (r.get("dataset_version") or {}).get("sha256")
+                 and (r.get("provenance") or {}).get("code_sha256")
+                 and (r["provenance"].get("rules") or {}).get("sha256")
                  and r.get("provenance") == current.get("provenance")]
     return current, max(benchmark, key=lambda r: r["created_at"]) if benchmark else None
 

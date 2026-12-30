@@ -515,7 +515,7 @@ Nothing was silently overwritten; every item is in the git history.
 
 ## Appendix D: where everything lives, and how to re-run
 
-**Project folder:** `D:\Desktop\TraderBOT` (a git repository, with every change and correction in its history).
+**Project folder** is the repository root.
 
 | What | Where |
 |---|---|

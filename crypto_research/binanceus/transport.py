@@ -15,6 +15,7 @@ Safety properties enforced here, not merely documented:
 from __future__ import annotations
 
 import json
+from crypto_research.http_policy import bounded_json_loads
 import random
 import time
 import urllib.error
@@ -140,7 +141,7 @@ class PublicTransport:
 
         self._record_weight(headers)
         try:
-            payload = json.loads(body.decode("utf-8"))
+            payload = bounded_json_loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
             raise TransportError(f"GET {url} returned non-JSON body") from exc
         return Response(
@@ -186,7 +187,7 @@ def _api_error(status: int, body: bytes, url: str) -> BinanceUSAPIError:
     code: int | None = None
     message = body.decode("utf-8", errors="replace")[:500]
     try:
-        parsed = json.loads(body.decode("utf-8"))
+        parsed = bounded_json_loads(body.decode("utf-8"))
         if isinstance(parsed, dict):
             code = parsed.get("code")
             message = str(parsed.get("msg", message))
